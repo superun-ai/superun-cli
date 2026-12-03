@@ -7,7 +7,7 @@ import { compareSemver } from "../update-check.js";
 
 const execFileAsync = promisify(execFile);
 const USE_SHELL = process.platform === "win32";
-const SKILL_RAW_URL = "https://raw.githubusercontent.com/AiGuangInc/superun-cli/main/skills/superun/SKILL.md";
+const SKILL_RAW_URL = "https://raw.githubusercontent.com/superun-ai/superun-cli/main/skills/superun/SKILL.md";
 export const AUTO_UPGRADE_RESTARTED_ENV = "SUPERUN_AUTO_UPGRADE_RESTARTED";
 
 export interface UpgradeOptions {

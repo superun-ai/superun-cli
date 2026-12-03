@@ -1,6 +1,6 @@
 {
   "name": "superun-cli",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "packageManager": "pnpm@10.34.5",
   "description": "A universal, configuration-driven CLI for calling Supabase-compatible PostgREST and Edge Functions across isolated production and debug targets.",
   "type": "module",
@@ -44,11 +44,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AiGuangInc/superun-cli.git"
+    "url": "git+https://github.com/superun-ai/superun-cli.git"
   },
-  "homepage": "https://github.com/AiGuangInc/superun-cli#readme",
+  "homepage": "https://github.com/superun-ai/superun-cli#readme",
   "bugs": {
-    "url": "https://github.com/AiGuangInc/superun-cli/issues"
+    "url": "https://github.com/superun-ai/superun-cli/issues"
   },
   "keywords": [
     "supabase",
