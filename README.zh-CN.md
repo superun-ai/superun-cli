@@ -125,6 +125,20 @@ superun fn <tag>                          列出分组内的函数
 superun fn <tag> <name> --data '<json>'   调用(--help 查看输入/输出契约)
 ```
 
+### 托管智能体
+
+使用智能体接入指令里的专属 MCP 地址。首次登录时，用户浏览器需要能访问 CLI 的本机回调。后续命令复用该智能体的 OAuth 会话，并在需要时自动续期。需要换号时重新执行 `bot login`，在浏览器授权页选择「切换账号」，再用 `bot whoami` 确认身份。
+
+```sh
+bot_url='<智能体的专属 MCP 地址>'
+superun bot login --mcp-url "$bot_url"
+superun bot whoami --mcp-url "$bot_url"
+superun bot ask --mcp-url "$bot_url" --text '你好'
+superun bot upload --mcp-url "$bot_url" --file ./example.txt
+```
+
+发送附件时，把 `upload` 返回的 `conversation_id` 和 `file_id` 分别作为 `--conversation-id` 和 `--file-id` 传给 `ask`。若回复尚未完成，用 `read` 传入同一个会话 ID 和返回的 `next_after` 游标继续读取。完整命令见 `superun bot --help`。
+
 ### 在 WorkBuddy 中使用 MCP
 
 MCP 只需在 WorkBuddy 中配置一次,不是每次对话都粘贴一段指令。完成 `init` 和 `login` 后,在 WorkBuddy 的 MCP 设置中新增一个本地 **stdio** 服务。如果宿主支持 JSON 配置,可填写:
@@ -234,16 +248,19 @@ superun fn <tag> <name>
 
 ## 配合 AI agent 使用
 
-superun 自带两个 [Claude Code](https://claude.com/claude-code) skill,对应工具的两端:
+superun 自带以下 [Claude Code](https://claude.com/claude-code) Skill。
 
 - **[`superun`](skills/superun/SKILL.md)** —— 让 agent *操作*后端:自省 schema、逐级钻取 Edge Functions、以用户身份行事,并对破坏性写入设有护栏。
 - **[`superun-integration`](skills/superun-integration/SKILL.md)** —— 指导 agent *改造应用接入*:发布 OpenAPI manifest、实现 consent 页、开启 OAuth server。
 
-按需把对应 skill 拷进你的 skills 目录即可启用:
+- **[`superun-bot`](skills/superun-bot/SKILL.md)** —— 让 Agent 接入托管智能体，完成授权、对话和附件收发。
+
+按需把对应 Skill 拷进你的 skills 目录即可启用。
 
 ```bash
 cp -r skills/superun             ~/.claude/skills/   # 操作后端
 cp -r skills/superun-integration ~/.claude/skills/   # 让应用支持 superun 接入
+cp -r skills/superun-bot         ~/.claude/skills/   # 使用托管智能体
 ```
 
 ## 开发
