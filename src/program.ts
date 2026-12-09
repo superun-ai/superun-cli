@@ -1,7 +1,9 @@
 import { Command } from "commander";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { loadApp, resolveRef, setActiveOverride, setEnvironmentOverride } from "./config/app.js";
 import { registerApp } from "./commands/app-config.js";
+import { registerBot } from "./commands/bot.js";
 import { registerCompletion } from "./commands/completion.js";
 import { registerDb } from "./commands/db.js";
 import { buildFnCommands } from "./commands/fn.js";
@@ -15,6 +17,7 @@ import {
 } from "./commands/upgrade.js";
 import { registerWhoami } from "./commands/whoami.js";
 import { ensureManifest } from "./discovery/functions-manifest.js";
+import { configRoot } from "./paths.js";
 import { checkUpdatePolicy } from "./update-check.js";
 
 const PACKAGE = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
@@ -42,8 +45,13 @@ function peekEnvironment(argv: string[]): string | undefined {
   return undefined;
 }
 
-/** 解析顶层命令，跳过带值的全局选项。 */
-function topLevelCommand(argv: string[]): string | undefined {
+/**
+ * 定位顶层命令及真正的全局帮助或版本选项，保留子命令参数原有含义。
+ * @param argv 用户输入的命令行参数。
+ * @returns 顶层命令的索引，以及用户是否请求了全局帮助或版本。
+ */
+function topLevelInvocation(argv: string[]): { index: number; helpOrVersion: boolean } {
+  let helpOrVersion = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "-a" || a === "--app" || a === "-e" || a === "--env") {
@@ -51,23 +59,37 @@ function topLevelCommand(argv: string[]): string | undefined {
       continue;
     }
     if (a.startsWith("--app=") || a.startsWith("--env=")) continue;
-    if (a === "--") return argv[i + 1];
-    if (a.startsWith("-")) continue;
-    return a;
+    if (a === "--") return { index: i + 1, helpOrVersion };
+    if (a.startsWith("-")) {
+      if (a === "--help" || a === "-h" || a === "--version" || a === "-V") helpOrVersion = true;
+      continue;
+    }
+    return { index: i, helpOrVersion };
   }
-  return undefined;
+  return { index: argv.length, helpOrVersion };
 }
 
-function shouldSkipUpdateCheck(argv: string[]): boolean {
+/**
+ * 本地帮助和版本查询跳过更新检查，Bot 工具调用仍遵循 CLI 的更新策略。
+ * @param argv 用户输入的命令行参数。
+ * @param invocation 顶层命令位置和全局帮助或版本状态。
+ * @returns 是否跳过在线版本检查。
+ */
+function shouldSkipUpdateCheck(argv: string[], invocation: ReturnType<typeof topLevelInvocation>): boolean {
+  const command = argv[invocation.index];
+  if (command === "bot") {
+    const botCommand = argv[invocation.index + 1];
+    // Bot 的正文或文件路径可以是 --help 等字面值。只有命令组上的帮助与版本选项才跳过检查。
+    return invocation.helpOrVersion || !botCommand || ["help", "--help", "-h", "--version", "-V"].includes(botCommand);
+  }
   if (argv.some((arg) => arg === "--help" || arg === "-h" || arg === "--version" || arg === "-V")) {
     return true;
   }
-  const command = topLevelCommand(argv);
   return !command || ["upgrade", "help", "completion", "__complete"].includes(command);
 }
 
-async function ensureCliVersion(argv: string[]): Promise<void> {
-  if (shouldSkipUpdateCheck(argv)) return;
+async function ensureCliVersion(argv: string[], invocation: ReturnType<typeof topLevelInvocation>): Promise<void> {
+  if (shouldSkipUpdateCheck(argv, invocation)) return;
 
   const requiredVersion = await checkUpdatePolicy(PACKAGE.name, PACKAGE.version);
   if (!requiredVersion) return;
@@ -90,10 +112,19 @@ async function ensureCliVersion(argv: string[]): Promise<void> {
   await rerunCurrentCommand(result.cliEntryPath);
 }
 
+/**
+ * 根据实际 CLI 参数初始化对应的命令树和更新策略。
+ * @returns 注册完成、等待解析参数的 Commander 根命令。
+ * @throws 自动升级未能满足最低版本时抛出错误。
+ */
 export async function createProgram(): Promise<Command> {
-  await ensureCliVersion(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  const invocation = topLevelInvocation(argv);
+  const command = argv[invocation.index];
+  const isBot = command === "bot";
+  await ensureCliVersion(argv, invocation);
 
-  const program = new Command();
+  const program = new Command().enablePositionalOptions(isBot);
   program
     .name("superun")
     .description("A universal, configuration-driven CLI for any Supabase-compatible backend; run db and fn as the current user")
@@ -102,6 +133,7 @@ export async function createProgram(): Promise<Command> {
     .option("-e, --env <environment>", "target production or debug for this command, overriding the project's default");
 
   program.hook("preAction", () => {
+    if (isBot) return;
     const ref = program.opts().app as string | undefined;
     if (ref) setActiveOverride(resolveRef(ref) ?? ref);
     const environment = program.opts().env as string | undefined;
@@ -118,11 +150,11 @@ export async function createProgram(): Promise<Command> {
 
   // fn 命令树按缓存的 manifest 动态生成(tag → 函数 → 调用)
   const fnCmd = program.command("fn").description("Edge Functions, grouped by tag: superun fn <tag> <function>");
-  if (topLevelCommand(process.argv.slice(2)) === "fn") {
+  if (command === "fn") {
     try {
-      const ref = peekAppRef(process.argv.slice(2));
+      const ref = peekAppRef(argv);
       if (ref) setActiveOverride(resolveRef(ref) ?? ref);
-      const environment = peekEnvironment(process.argv.slice(2));
+      const environment = peekEnvironment(argv);
       if (environment) setEnvironmentOverride(environment);
       const app = loadApp();
       await ensureManifest(app); // 无缓存则懒拉一次
@@ -138,6 +170,11 @@ export async function createProgram(): Promise<Command> {
         });
     }
   }
+
+  // 只有 Bot 调用需要原样透传参数，项目命令可以继续把全局选项放在子命令后。
+  registerBot(program, () => join(configRoot(), "bot", "sessions"))
+    .version(PACKAGE.version)
+    .passThroughOptions(isBot);
 
   return program;
 }

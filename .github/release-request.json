@@ -1,6 +1,6 @@
 {
-  "version": "0.1.8",
+  "version": "0.1.9",
   "notes": [
-    "更新 npm 包的源码、主页和问题反馈地址，并将 superun upgrade 的 Skill 下载地址切换到新 GitHub 仓库。"
+    "新增托管 Bot CLI 命令和接入 Skill，支持登录、对话和附件操作。"
   ]
 }

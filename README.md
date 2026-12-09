@@ -129,6 +129,20 @@ superun fn <tag>                          List functions within a group
 superun fn <tag> <name> --data '<json>'   Invoke (add --help for the input/output contract)
 ```
 
+### Hosted Bots
+
+Use the dedicated MCP URL from the Bot's integration instructions. Run the first login where your browser can reach the CLI callback. Later calls reuse the Bot's OAuth session and refresh it when needed. To switch accounts, run `bot login` again, choose the new account on the browser authorization page, and confirm the identity with `bot whoami`.
+
+```sh
+bot_url='<Bot MCP URL>'
+superun bot login --mcp-url "$bot_url"
+superun bot whoami --mcp-url "$bot_url"
+superun bot ask --mcp-url "$bot_url" --text 'Hello'
+superun bot upload --mcp-url "$bot_url" --file ./example.txt
+```
+
+To send an uploaded file, pass the `conversation_id` and `file_id` returned by `upload` to `ask` using `--conversation-id` and `--file-id`. When a reply is pending, use `read` with the current conversation ID and the returned `next_after` cursor. See `superun bot --help` for all commands.
+
 ### MCP for WorkBuddy
 
 MCP is a one-time WorkBuddy configuration, not a command to paste into every chat. After `init` and `login`, add a local **stdio** MCP server in WorkBuddy. If the host accepts JSON configuration, the entry is:
@@ -235,16 +249,19 @@ Override the config root with `SUPERUN_HOME`. Credentials can also be supplied w
 
 ## Use with an AI agent
 
-superun ships two [Claude Code](https://claude.com/claude-code) skills, for the two sides of the tool:
+superun ships the following [Claude Code](https://claude.com/claude-code) skills.
 
 - **[`superun`](skills/superun/SKILL.md)** — lets an agent *operate* a backend: introspect the schema, drill into Edge Functions level by level, and act under the user's identity with guard-rails around destructive writes.
 - **[`superun-integration`](skills/superun-integration/SKILL.md)** — guides an agent *integrating an app*: publish the OpenAPI manifest, implement the consent page, and enable the OAuth server.
 
-Install whichever you need by copying it into your skills directory:
+- **[`superun-bot`](skills/superun-bot/SKILL.md)** — connects an agent to a hosted Bot for authorization, conversations, and attachments.
+
+Install whichever you need by copying it into your skills directory.
 
 ```bash
 cp -r skills/superun             ~/.claude/skills/   # to operate a backend
 cp -r skills/superun-integration ~/.claude/skills/   # to make an app superun-ready
+cp -r skills/superun-bot         ~/.claude/skills/   # to use a hosted Bot
 ```
 
 ## Development
