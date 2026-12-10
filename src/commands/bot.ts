@@ -16,6 +16,7 @@ export function registerBot(program: Command, getSessionsDir: () => string): Com
       "",
       "Usage: superun bot <command> --mcp-url <bot-mcp-url> [options]",
       "Commands: login, whoami, tools, ask, read, conversations, stop, connector, upload, download",
+      "Add --managed when the browser cannot reach the CLI's local callback.",
       'Example: superun bot ask --mcp-url <bot-mcp-url> --text "Hello"',
     ].join("\n"))
     .action(async (args: string[]) => {

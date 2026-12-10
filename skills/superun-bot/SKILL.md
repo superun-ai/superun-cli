@@ -19,10 +19,10 @@ superun bot login --mcp-url "$bot_url"
 superun bot whoami --mcp-url "$bot_url"
 ```
 
-- 已有授权时，先执行 `whoami` 复用会话。首次接入时执行 `login`。CLI 可能在调用 `whoami` 时发起浏览器授权，让用户在浏览器完成同意并保持原命令运行。浏览器需要能访问 CLI 所在环境的本机回调。已打开授权页时，继续等待这次登录。
+- 已有授权时，先执行 `whoami` 复用会话。浏览器能访问 CLI 的本机回调时用上面的命令登录。CLI 在云端沙箱或浏览器无法访问回调时，执行 `superun bot login --mcp-url "$bot_url" --managed`。向用户展示公网授权链接，保持同一命令运行等待授权。首次用 `whoami` 触发授权时也可带 `--managed`。
 - 发送消息或附件前，核对 `whoami` 返回的 `bot_id` 与接入信息的 `botId` 一致，并核对 `user_id` 对应当前用户预期的账号。需要正式账号的 Bot 还要检查 `is_anonymous` 为 `false`。Bot 或账号不匹配时暂停。向用户报告连接与身份核对结果，OAuth 凭证留在 CLI。
-- 会话可由 CLI 自动续期。收到 `unauthorized` 并提示重新登录时，用同一 URL 执行 `login` 后再次核对身份。收到 `forbidden` 时，请用户联系 Bot 管理员确认访问权限。
-- 用户要求换号时，用同一个 URL 再执行 `superun bot login --mcp-url "$bot_url"`，让用户在浏览器授权页选择「切换账号」。授权成功后用 `whoami` 核对新账号和 Bot。收到 `anonymous_not_allowed` 时，先请用户确认切换到符合要求的账号，再走这个流程。
+- 会话可由 CLI 自动续期。收到 `unauthorized` 并提示重新登录时，用同一 URL 和所选授权方式执行 `login` 后再次核对身份。收到 `forbidden` 时，请用户联系 Bot 管理员确认访问权限。
+- 用户要求换号时，沿用同一个 URL 和所选授权方式执行 `login`，让用户在浏览器授权页选择「切换账号」。授权成功后用 `whoami` 核对新账号和 Bot。收到 `anonymous_not_allowed` 时，先请用户确认切换到符合要求的账号，再走这个流程。
 
 ## 发送与续读
 

@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const MCP_PROTOCOL_VERSION = '2025-03-26';
 const DEFAULT_SCOPE = 'email';
@@ -613,7 +614,10 @@ export async function refreshAccessToken(mcpUrl, discovery, options = {}) {
         /* ignore non-JSON error body; never leak raw body */
       }
       if (errCode === 'invalid_client') {
-        writeSessionFileAtomic(paths.file, { mcpUrl, issuer: discovery.issuer, resource: discovery.resource, scope: discovery.scope });
+        writeSessionFileAtomic(paths.file, {
+          mcpUrl, issuer: discovery.issuer, resource: discovery.resource, scope: discovery.scope,
+          login_mode: latest.login_mode,
+        });
       }
       return null;
     }
@@ -634,7 +638,113 @@ export async function refreshAccessToken(mcpUrl, discovery, options = {}) {
   });
 }
 
+/**
+ * 通过目标项目的公网中转领取授权码。换票仍直连 MCP 发现的授权服务器，
+ * 使云端登录与本地登录有相同的 Bot 资源约束，且中转不接触令牌和 PKCE verifier。
+ * @param {string} mcpUrl 已核对的 Bot MCP 地址。
+ * @param {object} discovery MCP 发现的授权地址、资源和 scope。
+ * @param {object} options 私有会话目录及本次授权运行选项。
+ * @returns {Promise<object>} 可写入本地目录的 Bot 授权会话。
+ * @throws {BotMcpError} 中转不可用、回执不匹配或用户未完成授权时抛出。
+ */
+async function runManagedLogin(mcpUrl, discovery, options) {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const paths = sessionPaths(ensureSessionDir(options.sessionsDir), mcpUrl);
+  const previousAccessToken = readSessionFile(paths.file)?.access_token;
+  const project = new URL(discovery.issuer);
+  const relay = new URL('/functions/v1/superun-oauth', project).href;
+  const callback = relay + '/callback';
+  const verifier = base64Url(crypto.randomBytes(32));
+  const challenge = base64Url(crypto.createHash('sha256').update(verifier).digest());
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+  const relayRequest = async (route, body, timeoutMs = OAUTH_FETCH_TIMEOUT_MS) => {
+    const response = await fetchImpl(relay + route, {
+      method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify(body),
+    });
+    return { response, data: await response.json().catch(() => null) };
+  };
+  const { response, data } = await relayRequest('/requests', {
+    code_challenge: challenge, code_challenge_method: 'S256', resource: discovery.resource,
+  });
+  if (!response.ok) {
+    throw new BotMcpError('managed_oauth_unavailable', `Bot managed authorization is unavailable (HTTP ${response.status})`);
+  }
+  let authorize;
+  try {
+    authorize = new URL(data?.authorization_url);
+  } catch {
+    throw new BotMcpError('invalid_managed_authorization', 'Managed authorization returned an invalid URL');
+  }
+  if (!/^[a-f0-9]{64}$/.test(data.request_id ?? '') || !/^[a-f0-9]{64}$/.test(data.poll_token ?? '') ||
+      typeof data.client_id !== 'string' || !data.client_id || data.redirect_uri !== callback ||
+      authorize.origin !== new URL(discovery.authorizationEndpoint).origin ||
+      authorize.pathname !== new URL(discovery.authorizationEndpoint).pathname ||
+      authorize.username || authorize.password || authorize.hash ||
+      !Object.entries({
+        state: data.request_id, client_id: data.client_id, redirect_uri: callback,
+        response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256',
+        scope: discovery.scope, resource: discovery.resource,
+      }).every(([key, expected]) => {
+        const values = authorize.searchParams.getAll(key);
+        return values.length === 1 && values[0] === expected;
+      }) ||
+      !Number.isInteger(data.expires_in) || data.expires_in < 1 || data.expires_in > 600 ||
+      !Number.isInteger(data.interval) || data.interval < 1 || data.interval > 30) {
+    throw new BotMcpError('invalid_managed_authorization', 'Managed authorization does not match this Bot or PKCE request');
+  }
+  const deadline = Date.now() + Math.min(data.expires_in * 1000, options.authTimeoutMs ?? data.expires_in * 1000);
+  const logStderr = options.logStderr ?? (message => process.stderr.write(message + '\n'));
+  logStderr(`Open this URL in your browser to authorize superun Bot access:\n${authorize.href}`);
+  while (Date.now() < deadline) {
+    await delay(Math.min(data.interval * 1000, deadline - Date.now()));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    const poll = await relayRequest('/poll', {
+      request_id: data.request_id, poll_token: data.poll_token,
+    }, Math.min(remaining, OAUTH_FETCH_TIMEOUT_MS));
+    if (poll.response.status === 202 && poll.data?.status === 'pending') continue;
+    if (poll.data?.error === 'access_denied') {
+      throw new BotMcpError('oauth_authorization_denied', 'Authorization was declined');
+    }
+    if (poll.data?.error === 'expired_request') break;
+    if (!poll.response.ok || poll.data?.status !== 'authorized' || typeof poll.data.code !== 'string' || !poll.data.code) {
+      throw new BotMcpError('managed_oauth_poll_failed', 'Could not receive the authorization code');
+    }
+    const exchanged = await fetchImpl(discovery.tokenEndpoint, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code', code: poll.data.code, redirect_uri: callback,
+        client_id: data.client_id, code_verifier: verifier, resource: discovery.resource,
+      }),
+    });
+    const tokens = await exchanged.json().catch(() => null);
+    if (!exchanged.ok || typeof tokens?.access_token !== 'string' || !tokens.access_token ||
+        typeof tokens.refresh_token !== 'string' || !tokens.refresh_token) {
+      throw new BotMcpError('oauth_token_exchange_failed', `Managed token exchange failed (HTTP ${exchanged.status})`);
+    }
+    const expiresSeconds = Number(tokens.expires_in);
+    const session = {
+      mcpUrl, issuer: discovery.issuer, resource: discovery.resource, scope: discovery.scope,
+      login_mode: 'managed', client_id: data.client_id, registered_redirect_uri: callback,
+      access_token: tokens.access_token, refresh_token: tokens.refresh_token,
+      expires_at: Date.now() + (Number.isFinite(expiresSeconds) && expiresSeconds > 0 ? expiresSeconds * 1000 : 3600_000),
+      updated_at: Date.now(),
+    };
+    await withSessionLock(paths.lock, async () => {
+      if (readSessionFile(paths.file)?.access_token !== previousAccessToken) {
+        throw new BotMcpError('oauth_session_changed', 'Bot authorization changed while waiting for this login');
+      }
+      writeSessionFileAtomic(paths.file, session);
+    });
+    return session;
+  }
+  throw new BotMcpError('oauth_timeout', 'Authorization timed out waiting for the public callback');
+}
+
 export async function runInteractiveLogin(mcpUrl, discovery, options = {}) {
+  if (options.loginMode === 'managed') return runManagedLogin(mcpUrl, discovery, options);
   const fetchImpl = options.fetchImpl ?? fetch;
   const sessionsDir = ensureSessionDir(options.sessionsDir);
   const paths = sessionPaths(sessionsDir, mcpUrl);
@@ -833,7 +943,8 @@ export async function ensureAccessToken(mcpUrl, options = {}) {
   if (options.interactive === false) {
     throw new BotMcpError('authentication_required', 'Authentication required. Run login to authorize.');
   }
-  const session = await runInteractiveLogin(mcpUrl, discovery, { ...options, sessionsDir });
+  const loginMode = options.loginMode ?? (isSessionCompatible(existing, discovery, mcpUrl) ? existing.login_mode : undefined);
+  const session = await runInteractiveLogin(mcpUrl, discovery, { ...options, sessionsDir, loginMode });
   return { session, discovery };
 }
 
@@ -908,7 +1019,9 @@ export async function callMcpMethod(mcpUrl, method, params = {}, options = {}) {
     }
     if (response.unauthorized) {
       if (options.interactive !== false && !refreshed) {
-        const relogged = await runInteractiveLogin(mcpUrl, discovery, options);
+        const relogged = await runInteractiveLogin(mcpUrl, discovery, {
+          ...options, loginMode: options.loginMode ?? session.login_mode,
+        });
         response = await postJsonRpc(mcpUrl, relogged.access_token, payload, fetchImpl);
       }
       if (response.unauthorized) {
@@ -1251,6 +1364,7 @@ function parseCliArgs(argv) {
       return argv[i];
     };
     if (arg === '--mcp-url') flags.mcpUrl = next();
+    else if (arg === '--managed') flags.loginMode = 'managed';
     else if (arg === '--text') flags.text = next();
     else if (arg === '--conversation-id') flags.conversationId = next();
     else if (arg === '--file-id') flags.fileIds.push(next());
@@ -1297,7 +1411,7 @@ export async function runCli(argv, options) {
   if (!command || command === 'help' || command === '--help') {
     return {
       commands: [
-        'login',
+        'login [--managed]',
         'whoami',
         'tools',
         'ask --text <text> [--conversation-id <id>] [--file-id <id>...] [--question-id <id>] [--reply-to <msgId>] [--wait <sec>]',
@@ -1314,6 +1428,7 @@ export async function runCli(argv, options) {
   const mcpUrl = flags.mcpUrl;
   if (!mcpUrl) throw new BotMcpError('invalid_arguments', '--mcp-url is required');
   validateMcpUrl(mcpUrl, Boolean(options.allowLoopbackHttp));
+  if (flags.loginMode) options = { ...options, loginMode: flags.loginMode };
 
   if (command === 'login') {
     const discovery = await discoverOAuthConfig(mcpUrl, options);
