@@ -1,6 +1,7 @@
 {
-  "version": "0.1.9",
+  "version": "0.1.10",
   "notes": [
-    "新增托管 Bot CLI 命令和接入 Skill，支持登录、对话和附件操作。"
+    "托管 Bot CLI 支持用 --browser 走本地回调，或用 --managed 在云端沙箱通过公网回调授权。",
+    "更新 CLI 帮助和接入 Skill，说明 Agent 如何按运行环境选择授权方式。"
   ]
 }

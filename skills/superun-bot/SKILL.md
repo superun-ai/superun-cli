@@ -1,28 +1,26 @@
 ---
 name: superun-bot
-description: Use when the user wants a local agent to interact with a hosted Superun Bot, including authorization, chat, attachments, conversation history, and connector cards. The connection instructions provide the Bot ID and its dedicated MCP URL.
+description: Use when the user wants an agent to interact with a hosted Superun Bot, including authorization, chat, attachments, conversation history, and connector cards. The connection instructions provide the Bot ID and its dedicated MCP URL.
 ---
 
 # Superun 托管 Bot
 
-用本地 `superun bot` 把用户的任务交给指定的 Superun 托管 Bot。Bot 名称、简介、`botId` 和专属 MCP URL 来自当前实例的接入指令。名称和简介用于识别，执行前用 `botId` 核对绑定。缺少 ID 或 URL 时，请用户补齐接入信息。
+通过 `superun bot` 把用户的任务交给指定的 Superun 托管 Bot。Bot 名称、简介、`botId` 和专属 MCP URL 来自当前实例的接入指令。名称和简介用于识别，执行前用 `botId` 核对绑定。缺少 ID 或 URL 时，请用户补齐接入信息。
 
 各 Bot 的业务能力以实例接入说明和实际回复为准。需要检查该实例开放的 MCP 工具时，运行 `superun bot tools --mcp-url "$bot_url"`。这是工具目录，CLI 的可执行命令见 `superun bot --help`。
 
 ## 检查 CLI 和授权
 
-先执行 `superun bot --help`，确认输出包含 Bot 专属的 `--mcp-url` 和 `upload`。命令不可用时，使用接入材料指定的正式 CLI 版本及安装渠道。使用下面各条命令时，将 `bot_url` 替换为该实例提供的原始地址，同一任务全程沿用。
+先执行 `superun bot --help`，确认输出包含 `--mcp-url`、`--browser` 和 `--managed`。命令不可用时，使用接入材料指定的正式 CLI 版本及安装渠道。把实例提供的原始地址设为 `bot_url`，同一任务全程沿用。
 
-```sh
-bot_url='<专属 MCP URL>'
-superun bot login --mcp-url "$bot_url"
-superun bot whoami --mcp-url "$bot_url"
-```
+由执行命令的 Agent 根据 CLI 和用户浏览器所在的环境二选一。用户在浏览器完成登录和同意授权。
 
-- 已有授权时，先执行 `whoami` 复用会话。首次接入时执行 `login`。CLI 可能在调用 `whoami` 时发起浏览器授权，让用户在浏览器完成同意并保持原命令运行。浏览器需要能访问 CLI 所在环境的本机回调。已打开授权页时，继续等待这次登录。
+- 浏览器和 CLI 在同一台机器，或浏览器确认能访问 CLI 的 `127.0.0.1` 回调时，执行 `superun bot login --mcp-url "$bot_url" --browser`。
+- CLI 跑在云端沙箱，或浏览器无法访问 CLI 的回环回调时，执行 `superun bot login --mcp-url "$bot_url" --managed`。该方式要求 Bot 已开通公网回调。将 CLI 输出的授权链接展示给用户，保持同一命令运行等待授权。
+- 先用 `superun bot whoami --mcp-url "$bot_url"` 核对身份并复用已有会话。给 `whoami` 也带上当前环境选定的登录参数，以便需要重新授权时走同一方式。
 - 发送消息或附件前，核对 `whoami` 返回的 `bot_id` 与接入信息的 `botId` 一致，并核对 `user_id` 对应当前用户预期的账号。需要正式账号的 Bot 还要检查 `is_anonymous` 为 `false`。Bot 或账号不匹配时暂停。向用户报告连接与身份核对结果，OAuth 凭证留在 CLI。
-- 会话可由 CLI 自动续期。收到 `unauthorized` 并提示重新登录时，用同一 URL 执行 `login` 后再次核对身份。收到 `forbidden` 时，请用户联系 Bot 管理员确认访问权限。
-- 用户要求换号时，用同一个 URL 再执行 `superun bot login --mcp-url "$bot_url"`，让用户在浏览器授权页选择「切换账号」。授权成功后用 `whoami` 核对新账号和 Bot。收到 `anonymous_not_allowed` 时，先请用户确认切换到符合要求的账号，再走这个流程。
+- 会话可由 CLI 自动续期。收到 `unauthorized` 并提示重新登录时，用同一 URL 和所选授权方式执行 `login` 后再次核对身份。收到 `forbidden` 时，请用户联系 Bot 管理员确认访问权限。
+- 用户要求换号时，沿用同一个 URL 和所选授权方式执行 `login`，让用户在浏览器授权页选择「切换账号」。授权成功后用 `whoami` 核对新账号和 Bot。收到 `anonymous_not_allowed` 时，先请用户确认切换到符合要求的账号，再走这个流程。
 
 ## 发送与续读
 
