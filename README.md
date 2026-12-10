@@ -131,11 +131,11 @@ superun fn <tag> <name> --data '<json>'   Invoke (add --help for the input/outpu
 
 ### Hosted Bots
 
-Use the dedicated MCP URL from the Bot's integration instructions. Run the first login where your browser can reach the CLI callback. Later calls reuse the Bot's OAuth session and refresh it when needed. To switch accounts, run `bot login` again, choose the new account on the browser authorization page, and confirm the identity with `bot whoami`.
+Use the dedicated MCP URL from the Bot's integration instructions. The calling agent selects `--browser` when the user's browser can reach the CLI's callback on `127.0.0.1`. Use `--managed` in a remote sandbox or when the callback is unreachable. The Bot needs a deployed public callback for managed login, and the user opens the authorization link and approves access. Later calls reuse the Bot's OAuth session and refresh it when needed. To switch accounts, run `bot login` again, choose the new account on the browser authorization page, and confirm the identity with `bot whoami`.
 
 ```sh
 bot_url='<Bot MCP URL>'
-superun bot login --mcp-url "$bot_url"
+superun bot login --mcp-url "$bot_url" --browser   # Use --managed in a remote sandbox
 superun bot whoami --mcp-url "$bot_url"
 superun bot ask --mcp-url "$bot_url" --text 'Hello'
 superun bot upload --mcp-url "$bot_url" --file ./example.txt

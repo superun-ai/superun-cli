@@ -1364,7 +1364,13 @@ function parseCliArgs(argv) {
       return argv[i];
     };
     if (arg === '--mcp-url') flags.mcpUrl = next();
-    else if (arg === '--managed') flags.loginMode = 'managed';
+    else if (arg === '--browser' || arg === '--managed') {
+      const mode = arg.slice(2);
+      if (flags.loginMode && flags.loginMode !== mode) {
+        throw new BotMcpError('invalid_arguments', 'Choose either --browser or --managed for Bot authorization');
+      }
+      flags.loginMode = mode;
+    }
     else if (arg === '--text') flags.text = next();
     else if (arg === '--conversation-id') flags.conversationId = next();
     else if (arg === '--file-id') flags.fileIds.push(next());
@@ -1411,7 +1417,7 @@ export async function runCli(argv, options) {
   if (!command || command === 'help' || command === '--help') {
     return {
       commands: [
-        'login [--managed]',
+        'login [--browser | --managed]',
         'whoami',
         'tools',
         'ask --text <text> [--conversation-id <id>] [--file-id <id>...] [--question-id <id>] [--reply-to <msgId>] [--wait <sec>]',

@@ -127,11 +127,11 @@ superun fn <tag> <name> --data '<json>'   调用(--help 查看输入/输出契�
 
 ### 托管智能体
 
-使用智能体接入指令里的专属 MCP 地址。首次登录时，用户浏览器需要能访问 CLI 的本机回调。后续命令复用该智能体的 OAuth 会话，并在需要时自动续期。需要换号时重新执行 `bot login`，在浏览器授权页选择「切换账号」，再用 `bot whoami` 确认身份。
+使用智能体接入指令里的专属 MCP 地址。执行命令的 Agent 根据运行环境选择登录方式。浏览器能访问 CLI 的 `127.0.0.1` 回调时用 `--browser`，云端沙箱或回调不可达时用 `--managed`，由用户在浏览器打开授权链接并同意。公网方式要求 Bot 已开通公网回调。后续命令复用该智能体的 OAuth 会话，并在需要时自动续期。需要换号时重新执行 `bot login`，在浏览器授权页选择「切换账号」，再用 `bot whoami` 确认身份。
 
 ```sh
 bot_url='<智能体的专属 MCP 地址>'
-superun bot login --mcp-url "$bot_url"
+superun bot login --mcp-url "$bot_url" --browser   # 云端沙箱改用 --managed
 superun bot whoami --mcp-url "$bot_url"
 superun bot ask --mcp-url "$bot_url" --text '你好'
 superun bot upload --mcp-url "$bot_url" --file ./example.txt

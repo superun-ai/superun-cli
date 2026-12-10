@@ -10,6 +10,7 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { runCli } from "../runtime/superun-bot-mcp.mjs";
 
 const exec = promisify(execFile);
 const entry = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
@@ -28,6 +29,8 @@ test("superun exposes the hosted Bot commands alongside the existing project com
   const { stdout: botHelp } = await exec(process.execPath, [entry, "bot", "--help"]);
   assert.match(botHelp, /--mcp-url/);
   assert.match(botHelp, /upload/);
+  assert.match(botHelp, /--browser/);
+  assert.match(botHelp, /--managed/);
 });
 
 /**
@@ -103,6 +106,40 @@ test("project commands accept global options before and after the command when a
     assert.deepEqual(JSON.parse(stdout), { claims, strategy: "token", environment: "debug" });
     assert.equal(stderr, "");
   }
+});
+
+test("Bot login rejects browser and managed flags together before authorization", async () => {
+  const options = { fetchImpl: () => assert.fail("Conflicting options must not make a request") };
+  for (const modes of [["--browser", "--managed"], ["--managed", "--browser"]]) {
+    await assert.rejects(runCli(["login", "--mcp-url", mcpUrl, ...modes], options), {
+      code: "invalid_arguments", message: "Choose either --browser or --managed for Bot authorization",
+    });
+  }
+});
+
+test("Bot managed login uses the public relay without opening a local browser", async (t) => {
+  const sessionsDir = await createCliHome(t);
+  const issuer = botOrigin + "/auth";
+  const relay = botOrigin + "/functions/v1/superun-oauth/requests";
+  const requests = [];
+  await assert.rejects(runCli(["login", "--mcp-url", mcpUrl, "--managed"], {
+    sessionsDir,
+    openUrl: () => assert.fail("Managed authorization must not open a local browser"),
+    async fetchImpl(input, options) {
+      requests.push(input);
+      if (input === botOrigin + "/.well-known/oauth-protected-resource" + botPath) {
+        return Response.json({ resource: mcpUrl, authorization_servers: [issuer] });
+      }
+      if (input === botOrigin + "/.well-known/oauth-authorization-server/auth") {
+        return Response.json({ issuer, authorization_endpoint: issuer + "/authorize",
+          token_endpoint: issuer + "/token", registration_endpoint: issuer + "/register" });
+      }
+      assert.equal(input, relay);
+      assert.equal(JSON.parse(options.body).resource, mcpUrl);
+      return Response.json({}, { status: 404 });
+    },
+  }), { code: "managed_oauth_unavailable" });
+  assert.equal(requests.length, 3);
 });
 
 test("separate CLI processes authorize, exchange attachments, and switch Bot accounts", async (t) => {
@@ -236,8 +273,8 @@ test("separate CLI processes authorize, exchange attachments, and switch Bot acc
     process.execPath, ["--import", preload, entry, "bot", command, "--mcp-url", mcpUrl, ...args], { env, timeout: 8000 },
   );
 
-  const authorize = async () => {
-    const login = run("login");
+  const authorize = async (...mode) => {
+    const login = run("login", ...mode);
     login.catch(() => {});
     for await (const line of createInterface({ input: login.child.stderr })) {
       if (!line.startsWith(botOrigin)) continue;
@@ -249,7 +286,7 @@ test("separate CLI processes authorize, exchange attachments, and switch Bot acc
     }
     assert.equal(JSON.parse((await login).stdout).authenticated, true);
   };
-  await authorize();
+  await authorize("--browser");
   const call = async (...args) => JSON.parse((await run(...args)).stdout);
   const sessionsDir = join(cliHome, "bot", "sessions");
   const [name] = await readdir(sessionsDir);
