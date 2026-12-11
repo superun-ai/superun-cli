@@ -73,14 +73,22 @@ function topLevelInvocation(argv: string[]): { index: number; helpOrVersion: boo
  * 本地帮助和版本查询跳过更新检查，Bot 工具调用仍遵循 CLI 的更新策略。
  * @param argv 用户输入的命令行参数。
  * @param invocation 顶层命令位置和全局帮助或版本状态。
- * @returns 是否跳过在线版本检查。
+ * @returns 是否跳过在线版本检查的 Promise。
  */
-function shouldSkipUpdateCheck(argv: string[], invocation: ReturnType<typeof topLevelInvocation>): boolean {
+async function shouldSkipUpdateCheck(argv: string[], invocation: ReturnType<typeof topLevelInvocation>): Promise<boolean> {
   const command = argv[invocation.index];
   if (command === "bot") {
-    const botCommand = argv[invocation.index + 1];
-    // Bot 的正文或文件路径可以是 --help 等字面值。只有命令组上的帮助与版本选项才跳过检查。
-    return invocation.helpOrVersion || !botCommand || ["help", "--help", "-h", "--version", "-V"].includes(botCommand);
+    const botArgsStart = invocation.index + 1;
+    // Commander 会剥离紧跟 bot 的选项终止符，再把子命令参数交给 Bot。
+    const botArgs = argv.slice(argv[botArgsStart] === "--" ? botArgsStart + 1 : botArgsStart);
+    const botCommand = botArgs[0];
+    if (invocation.helpOrVersion || !botCommand || ["help", "--help", "-h", "--version", "-V"].includes(botCommand)) {
+      return true;
+    }
+    if (!botArgs.includes("--help") && !botArgs.includes("-h")) return false;
+    // Bot 的帮助检测会跳过正文、路径等值参数。
+    const { isBotSubcommandHelp } = await import("../runtime/superun-bot-mcp.mjs");
+    return isBotSubcommandHelp(botArgs);
   }
   if (argv.some((arg) => arg === "--help" || arg === "-h" || arg === "--version" || arg === "-V")) {
     return true;
@@ -89,7 +97,7 @@ function shouldSkipUpdateCheck(argv: string[], invocation: ReturnType<typeof top
 }
 
 async function ensureCliVersion(argv: string[], invocation: ReturnType<typeof topLevelInvocation>): Promise<void> {
-  if (shouldSkipUpdateCheck(argv, invocation)) return;
+  if (await shouldSkipUpdateCheck(argv, invocation)) return;
 
   const requiredVersion = await checkUpdatePolicy(PACKAGE.name, PACKAGE.version);
   if (!requiredVersion) return;

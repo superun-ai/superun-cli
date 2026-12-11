@@ -22,14 +22,14 @@ export function registerBot(program: Command, getSessionsDir: () => string): Com
     ].join("\n"))
     .action(async (args: string[]) => {
       // 执行 Bot 时才加载授权和附件运行时，隔离项目命令的启动路径。
-      const { BotMcpError, runCli } = await import("../../runtime/superun-bot-mcp.mjs");
+      const { BotMcpError, isBotSubcommandHelp, runCli } = await import("../../runtime/superun-bot-mcp.mjs");
       try {
         const { app, env } = program.opts<{ app?: string; env?: string }>();
         if (app !== undefined || env !== undefined) {
           throw new BotMcpError("invalid_arguments", "--app and --env apply to project commands. Use --mcp-url to target a Bot");
         }
         const output = await runCli(args, { sessionsDir: getSessionsDir() });
-        console.log(JSON.stringify(output, null, 2));
+        console.log(typeof output === "string" && isBotSubcommandHelp(args) ? output : JSON.stringify(output, null, 2));
       } catch (error) {
         if (!(error instanceof BotMcpError)) throw error;
         console.error(JSON.stringify({ error: error.code, message: error.message }));
