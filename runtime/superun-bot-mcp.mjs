@@ -1353,8 +1353,16 @@ export async function downloadConversationFile(mcpUrl, conversationId, fileId, o
   };
 }
 
+const MAX_WAIT_SECONDS = 25;
+const CLI_HELP_FLAGS = new Set(['--help', '-h']);
+
+/**
+ * 解析 Bot 子命令参数。值参数会消耗紧邻的 token，使正文和路径可使用选项同名的字面值。
+ * @param {string[]} argv 子命令和参数。
+ * @returns {object} 已解析的选项。
+ * @throws {BotMcpError} 遇到非法参数时抛出。
+ */
 function parseCliArgs(argv) {
-  const command = argv[0];
   const flags = { fileIds: [] };
   for (let i = 1; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -1379,8 +1387,8 @@ function parseCliArgs(argv) {
     else if (arg === '--wait') {
       const raw = next().trim();
       const parsed = raw ? Number(raw) : Number.NaN;
-      if (!Number.isFinite(parsed) || parsed < 0) {
-        throw new BotMcpError('invalid_arguments', '--wait must be a non-negative number');
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_WAIT_SECONDS) {
+        throw new BotMcpError('invalid_arguments', `--wait must be a number between 0 and ${MAX_WAIT_SECONDS}`);
       }
       flags.wait = parsed;
     }
@@ -1403,7 +1411,81 @@ function parseCliArgs(argv) {
     else if (arg === '--bot-id') flags.botId = next();
     else throw new BotMcpError('invalid_arguments', `Unknown argument: ${arg}`);
   }
-  return { command, flags };
+  return flags;
+}
+
+/**
+ * 判断是否请求了子命令帮助，供 CLI 跳过在线更新检查并输出纯文本。
+ * 先识别帮助再校验参数，便于用户在错误的命令末尾追加帮助。跳过取值选项的值，保留正文、路径等字面内容。
+ * @param {string[]} argv 子命令和参数。
+ * @returns {boolean} 帮助标志出现在选项位置时返回 true。
+ */
+export function isBotSubcommandHelp(argv) {
+  if (!argv[0] || argv[0].startsWith('-')) return false;
+  for (let i = 1; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--') break;
+    if (CLI_HELP_FLAGS.has(arg)) return true;
+    if (Object.hasOwn(CLI_VALUE_OPTION_DESCRIPTIONS, arg)) i += 1;
+  }
+  return false;
+}
+
+const CLI_VALUE_OPTION_DESCRIPTIONS = {
+  '--mcp-url': 'The dedicated Bot MCP endpoint.',
+  '--text': 'Message text. Supply text or at least one --file-id.',
+  '--conversation-id': 'Bot conversation ID.',
+  '--file-id': 'Bot file ID.',
+  '--question-id': 'ID of the Bot question to answer.',
+  '--reply-to': 'ID of the message to reply to.',
+  '--wait': `Wait time in seconds, from 0 to ${MAX_WAIT_SECONDS} inclusive.`,
+  '--after': 'Read after this cursor from the previous response.',
+  '--page': 'Page cursor from the previous conversation listing.',
+  '--card-id': 'ID of the connector card.',
+  '--action-id': 'Connector card action ID, a 64-character lowercase hex string.',
+  '--mode': 'Connector action: get_url, complete, or cancel.',
+  '--bot-id': 'Bot ID from the desktop list returned by takeover.',
+  '--file': 'Local file to upload.',
+  '--mime': 'Override the upload MIME type.',
+  '--out': 'Local path to write the downloaded file.',
+  '--max-bytes': 'Maximum download size in bytes (default: 50 MiB).',
+};
+
+const CLI_SWITCH_OPTION_DESCRIPTIONS = {
+  '--browser': 'Open a browser for authorization with a reachable local callback.',
+  '--managed': 'Print a browser authorization URL for a Bot with a public callback.',
+  '-h, --help': 'Display help for this command.',
+};
+
+/**
+ * 复用命令组的用法清单，为单个子命令展示通用参数与该命令的选项。
+ * @param {string} command 请求帮助的子命令。
+ * @param {string[]} commands 命令组中的子命令用法。
+ * @returns {string} 终端帮助文本。
+ * @throws {BotMcpError} 子命令不存在时抛出。
+ */
+function formatBotSubcommandHelp(command, commands) {
+  const synopsis = commands.find(usage => usage.split(' ', 1)[0] === command);
+  if (!synopsis) throw new BotMcpError('unknown_command', `Unknown command: ${command}`);
+  const authUsage = command === 'login' ? '' : ' [--browser | --managed]';
+  const optionPattern = /--[a-z-]+/g;
+  const options = new Set([
+    '--mcp-url', ...(synopsis.match(optionPattern) ?? []), ...Object.keys(CLI_SWITCH_OPTION_DESCRIPTIONS),
+  ]);
+  // 用法中方括号表示可选项。从同一份用法提取必填项，避免与 Options 的标注不一致。
+  const requiredOptions = new Set(['--mcp-url', ...(synopsis.replace(/\[[^\]]*\]/g, '').match(optionPattern) ?? [])]);
+  const optionLines = Array.from(options, option => {
+    const required = requiredOptions.has(option) ? 'Required. ' : '';
+    const repeatable = command === 'ask' && option === '--file-id' ? ' Repeat for multiple attachments.' : '';
+    const description = CLI_VALUE_OPTION_DESCRIPTIONS[option] ?? CLI_SWITCH_OPTION_DESCRIPTIONS[option];
+    return `  ${option.padEnd(20)} ${required}${description}${repeatable}`;
+  });
+  return [
+    `Usage: superun bot ${synopsis} --mcp-url <bot-mcp-url>${authUsage}`,
+    '',
+    'Options:',
+    ...optionLines,
+  ].join('\n');
 }
 
 /**
@@ -1414,14 +1496,17 @@ function parseCliArgs(argv) {
  * @throws {BotMcpError} 参数不合法或授权、传输、附件处理失败时抛出。
  */
 export async function runCli(argv, options) {
-  const { command, flags } = parseCliArgs(argv);
-  if (!command || command === 'help' || command === '--help') {
-    return {
+  const [command] = argv;
+  const groupHelp = !command || command === 'help' || command === '--help';
+  const subcommandHelp = isBotSubcommandHelp(argv);
+  if (groupHelp || subcommandHelp) {
+    if (!subcommandHelp) parseCliArgs(argv);
+    const help = {
       commands: [
         'login [--browser | --managed]',
         'whoami',
         'tools',
-        'ask --text <text> [--conversation-id <id>] [--file-id <id>...] [--question-id <id>] [--reply-to <msgId>] [--wait <sec>]',
+        'ask [--text <text>] [--conversation-id <id>] [--file-id <id>...] [--question-id <id>] [--reply-to <msgId>] [--wait <sec>]',
         'read --conversation-id <id> [--after <cursor>] [--wait <sec>]',
         'conversations [--page <cursor>]',
         'stop --conversation-id <id>',
@@ -1431,8 +1516,10 @@ export async function runCli(argv, options) {
         'download --conversation-id <id> --file-id <id> --out <localPath> [--max-bytes <n>]',
       ],
     };
+    return groupHelp ? help : formatBotSubcommandHelp(command, help.commands);
   }
 
+  const flags = parseCliArgs(argv);
   const mcpUrl = flags.mcpUrl;
   if (!mcpUrl) throw new BotMcpError('invalid_arguments', '--mcp-url is required');
   validateMcpUrl(mcpUrl, Boolean(options.allowLoopbackHttp));

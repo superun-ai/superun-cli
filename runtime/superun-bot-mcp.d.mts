@@ -4,3 +4,5 @@ export declare class BotMcpError extends Error {
 }
 
 export declare function runCli(argv: string[], options: { sessionsDir: string }): Promise<unknown>;
+
+export declare function isBotSubcommandHelp(argv: string[]): boolean;

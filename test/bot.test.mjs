@@ -67,6 +67,78 @@ test("Bot version flags bypass registry checks even if the update policy is outd
   await assert.rejects(readFile(marker), { code: "ENOENT" });
 });
 
+test("Bot subcommand help exits successfully without contacting the registry or Bot", async (t) => {
+  const home = await createCliHome(t, 0);
+  const preload = join(home, "offline.mjs");
+  const marker = join(home, "unexpected-request");
+  await writeFile(preload, `
+    import { writeFileSync } from "node:fs";
+    globalThis.fetch = async () => {
+      writeFileSync(${JSON.stringify(marker)}, "called");
+      throw new Error("Help must not make a network request");
+    };
+  `);
+  const env = { ...process.env, SUPERUN_HOME: home, SUPERUN_AUTO_UPGRADE_RESTARTED: "1" };
+  const run = (...args) => exec(process.execPath, ["--import", preload, entry, "bot", ...args], { env, timeout: 8000 });
+  const commands = {
+    login: /--browser/,
+    whoami: /--managed/,
+    tools: /--mcp-url/,
+    ask: /--wait.*0.*25/,
+    read: /--after/,
+    conversations: /--page/,
+    stop: /--conversation-id/,
+    connector: /--mode.*get_url.*complete.*cancel/,
+    upload: /--file/,
+    download: /--out/,
+    takeover: /--bot-id/,
+  };
+  for (const [command, option] of Object.entries(commands)) {
+    for (const flag of ["--help", "-h"]) {
+      const { stdout, stderr } = await run(command, flag);
+      assert.match(stdout, new RegExp(`^Usage: superun bot ${command}\\b`));
+      assert.match(stdout, /--mcp-url/);
+      assert.match(stdout, option);
+      if (command === "ask") {
+        assert.match(stdout, /\[--text <text>\]/);
+        assert.match(stdout, /Supply text or at least one --file-id/);
+        assert.match(stdout, /^  --file-id\s+Bot file ID\. Repeat for multiple attachments\./m);
+      }
+      if (command === "download") {
+        for (const name of ["--conversation-id", "--file-id", "--out"]) {
+          assert.match(stdout, new RegExp(`^  ${name}\\s+Required\\.`, "m"));
+        }
+        assert.doesNotMatch(stdout, /multiple attachments/);
+      }
+      assert.equal(stderr, "");
+    }
+  }
+  for (const args of [
+    ["--", "ask", "--help"],
+    ["--", "ask", "-h"],
+    ["ask", "--wait", "30", "--help"],
+    ["ask", "--browser", "--managed", "-h"],
+    ["ask", "--text", "--help", "--mcp-url", "invalid-url", "--managed", "-h"],
+    ["ask", "--text", "--", "--help"],
+  ]) {
+    const { stdout, stderr } = await run(...args);
+    assert.match(stdout, /^Usage: superun bot ask\b/);
+    assert.equal(stderr, "");
+    await assert.rejects(readFile(marker), { code: "ENOENT" }, args.join(" "));
+  }
+  await assert.rejects(run("unknown", "--help"), (error) => {
+    assert.equal(error.code, 1);
+    assert.equal(error.stdout, "");
+    assert.deepEqual(JSON.parse(error.stderr), { error: "unknown_command", message: "Unknown command: unknown" });
+    return true;
+  });
+  const { stdout: groupHelp, stderr: groupErrors } = await run("--", "--help");
+  assert.match(JSON.parse(groupHelp).commands[0], /^login\b/);
+  assert.equal(groupErrors, "");
+  await assert.rejects(readFile(marker), { code: "ENOENT" });
+  assert.deepEqual((await readdir(home)).sort(), ["offline.mjs", "update-policy.json"]);
+});
+
 test("Bot calls reject project flags before touching any session files", async (t) => {
   const home = await createCliHome(t);
   const env = { ...process.env, SUPERUN_HOME: home };
@@ -105,6 +177,22 @@ test("project commands accept global options before and after the command when a
     const { stdout, stderr } = await exec(process.execPath, [entry, ...args], { env });
     assert.deepEqual(JSON.parse(stdout), { claims, strategy: "token", environment: "debug" });
     assert.equal(stderr, "");
+  }
+});
+
+test("Bot ask and read reject out-of-range wait values before authorization", async () => {
+  const options = { fetchImpl: () => assert.fail("An invalid wait must not make a request") };
+  const calls = [
+    ["ask", "--text", "hello"],
+    ["read", "--conversation-id", "lab-conversation"],
+  ];
+  for (const call of calls) {
+    for (const wait of [-1, 26, 30]) {
+      await assert.rejects(runCli([...call, "--mcp-url", mcpUrl, "--wait", String(wait)], options), {
+        code: "invalid_arguments",
+        message: "--wait must be a number between 0 and 25",
+      });
+    }
   }
 });
 
@@ -310,7 +398,7 @@ test("separate CLI processes authorize, exchange attachments, and switch Bot acc
   await writeFile(input, "bot attachment fixture");
   assert.equal((await call("upload", "--file", input)).file_id, "lab-file");
   // 正文与帮助、版本或项目选项同名时仍原样发送，实际请求仍遵守更新策略。
-  const texts = ["--help", "--version", "--app", "--env"];
+  const texts = ["--help", "-h", "--version", "--app", "--env"];
   const registryBeforeAsk = registryRequests;
   await writeFile(join(cliHome, "update-policy.json"), JSON.stringify({ checkedAt: 0 }));
   for (const text of texts) {
@@ -338,4 +426,28 @@ test("separate CLI processes authorize, exchange attachments, and switch Bot acc
   await authorize();
   assert.deepEqual(await call("whoami"), { bot_id: "bot_fixture", user_id: "fixture-other-user" });
   assert.equal(await readFile(projectSession, "utf8"), projectState);
+
+  for (const wait of [0, 25]) {
+    assert.equal((await call("ask", "--text", "wait boundary", "--wait", String(wait))).text, "fixture reply");
+    assert.deepEqual(requests.at(-1), {
+      name: "bot_ask", args: { text: "wait boundary", wait_seconds: wait },
+    });
+    const result = await call("read", "--conversation-id", "lab-conversation", "--wait", String(wait));
+    assert.equal(result.messages[0].text, "fixture reply");
+    assert.deepEqual(requests.at(-1), {
+      name: "bot_messages_read", args: { conversation_id: "lab-conversation", wait_seconds: wait },
+    });
+  }
+  const requestCount = requests.length;
+  for (const wait of [-1, 26, 30]) {
+    await assert.rejects(run("ask", "--text", "invalid wait", "--wait", String(wait)), (error) => {
+      assert.equal(error.code, 1);
+      assert.equal(error.stdout, "");
+      assert.deepEqual(JSON.parse(error.stderr), {
+        error: "invalid_arguments", message: "--wait must be a number between 0 and 25",
+      });
+      return true;
+    });
+  }
+  assert.equal(requests.length, requestCount);
 });
