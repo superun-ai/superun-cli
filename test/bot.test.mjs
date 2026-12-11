@@ -117,6 +117,11 @@ test("Bot login rejects browser and managed flags together before authorization"
   }
 });
 
+test("Bot takeover needs a conversation before it contacts the Bot", async () => {
+  const options = { fetchImpl: () => assert.fail("A takeover without a conversation must not make a request") };
+  await assert.rejects(runCli(["takeover", "--mcp-url", mcpUrl], options), { code: "invalid_arguments" });
+});
+
 test("Bot managed login uses the public relay without opening a local browser", async (t) => {
   const sessionsDir = await createCliHome(t);
   const issuer = botOrigin + "/auth";
@@ -236,6 +241,10 @@ test("separate CLI processes authorize, exchange attachments, and switch Bot acc
             },
             bot_file_upload_complete: { conversation_id: "lab-conversation", file_id: "lab-file", size_bytes: file.length },
             bot_file_download_prepare: { filename: "round-trip.txt", size_bytes: file.length, download_url: ossOrigin + "/oss/download" },
+            // 小队里有几台云电脑时先返回名单，点名其中一台才签发链接。
+            bot_desktop_takeover: args.bot_id
+              ? { conversation_id: "lab-conversation", bot_id: args.bot_id, url: botOrigin + "/desktop" }
+              : { conversation_id: "lab-conversation", desktops: [{ bot_id: "bot_member", bot_name: "member" }] },
           };
           assert.ok(results[name], "unexpected Bot tool");
           return send({ jsonrpc: "2.0", id: rpc.id, result: { structuredContent: results[name] } });
@@ -310,6 +319,14 @@ test("separate CLI processes authorize, exchange attachments, and switch Bot acc
   }
   assert.equal(registryRequests, registryBeforeAsk + 1);
   assert.equal((await call("read", "--conversation-id", "lab-conversation")).messages[0].text, "fixture reply");
+  const choice = await call("takeover", "--conversation-id", "lab-conversation");
+  const [desktop] = choice.desktops;
+  const link = await call("takeover", "--conversation-id", "lab-conversation", "--bot-id", desktop.bot_id);
+  assert.equal(link.url, botOrigin + "/desktop");
+  assert.deepEqual(requests.filter(({ name }) => name === "bot_desktop_takeover").map(({ args }) => args), [
+    { conversation_id: "lab-conversation" },
+    { conversation_id: "lab-conversation", bot_id: "bot_member" },
+  ]);
   const output = join(dir, "download.txt");
   await call("download", "--conversation-id", "lab-conversation", "--file-id", "lab-file", "--out", output);
   assert.equal(await readFile(output, "utf8"), await readFile(input, "utf8"));

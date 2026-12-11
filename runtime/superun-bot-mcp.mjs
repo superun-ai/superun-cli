@@ -1400,6 +1400,7 @@ function parseCliArgs(argv) {
     else if (arg === '--card-id') flags.cardId = next();
     else if (arg === '--action-id') flags.actionId = next();
     else if (arg === '--mode') flags.mode = next();
+    else if (arg === '--bot-id') flags.botId = next();
     else throw new BotMcpError('invalid_arguments', `Unknown argument: ${arg}`);
   }
   return { command, flags };
@@ -1425,6 +1426,7 @@ export async function runCli(argv, options) {
         'conversations [--page <cursor>]',
         'stop --conversation-id <id>',
         'connector --conversation-id <id> --card-id <id> --action-id <hex64> --mode <get_url|complete|cancel>',
+        'takeover --conversation-id <id> [--bot-id <id>]',
         'upload --file <localPath> [--conversation-id <id>] [--mime <type>]',
         'download --conversation-id <id> --file-id <id> --out <localPath> [--max-bytes <n>]',
       ],
@@ -1496,6 +1498,12 @@ export async function runCli(argv, options) {
       },
       options
     );
+  }
+  if (command === 'takeover') {
+    if (!flags.conversationId) throw new BotMcpError('invalid_arguments', '--conversation-id is required');
+    const args = { conversation_id: flags.conversationId };
+    if (flags.botId) args.bot_id = flags.botId;
+    return callMcpTool(mcpUrl, 'bot_desktop_takeover', args, options);
   }
   if (command === 'upload') {
     if (!flags.file) throw new BotMcpError('invalid_arguments', 'upload requires --file');

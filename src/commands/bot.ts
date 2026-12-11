@@ -15,7 +15,7 @@ export function registerBot(program: Command, getSessionsDir: () => string): Com
     .addHelpText("after", [
       "",
       "Usage: superun bot <command> --mcp-url <bot-mcp-url> [options]",
-      "Commands: login, whoami, tools, ask, read, conversations, stop, connector, upload, download",
+      "Commands: login, whoami, tools, ask, read, conversations, stop, connector, takeover, upload, download",
       "Choose one authorization mode: --browser for a reachable local callback (default for login),",
       "or --managed for a remote sandbox or an unreachable local callback.",
       'Example: superun bot ask --mcp-url <bot-mcp-url> --text "Hello"',
