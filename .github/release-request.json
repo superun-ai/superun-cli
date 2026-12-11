@@ -1,7 +1,7 @@
 {
-  "version": "0.1.10",
+  "version": "0.1.11",
   "notes": [
-    "托管 Bot CLI 支持用 --browser 走本地回调，或用 --managed 在云端沙箱通过公网回调授权。",
-    "更新 CLI 帮助和接入 Skill，说明 Agent 如何按运行环境选择授权方式。"
+    "托管 Bot CLI 新增 takeover 命令，为会话里 Bot 的云电脑签发临时接管链接，小队会话可用 --bot-id 指定一台。",
+    "更新接入 Skill，说明何时签发接管链接、怎样交给用户，以及用户交还后怎样通知 Bot。"
   ]
 }
