@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -45,6 +46,46 @@ async function createCliHome(t, checkedAt = Date.now()) {
   await writeFile(join(home, "update-policy.json"), JSON.stringify({ checkedAt }));
   return home;
 }
+
+test("Bot discovers OAuth through the environment proxy and bypasses it with NO_PROXY", async (t) => {
+  const home = await createCliHome(t);
+  const connections = [];
+  // 只记录连接到达代理还是目标，避免测试访问外部网络或签发 OAuth 凭证。
+  const target = createTcpServer((socket) => {
+    connections.push("direct");
+    socket.destroy();
+  });
+  const proxy = createServer();
+  proxy.on("connect", (request, socket) => {
+    connections.push(request.url);
+    socket.end("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+  });
+  for (const server of [target, proxy]) {
+    t.after(() => new Promise((resolve) => server.close(resolve)));
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+  }
+
+  const host = `127.0.0.1:${target.address().port}`;
+  const proxyUrl = `http://127.0.0.1:${proxy.address().port}`;
+  const env = { ...process.env, SUPERUN_HOME: home };
+  for (const name of Object.keys(env)) {
+    if (/^(http|https|all|no)_proxy$/i.test(name)) delete env[name];
+  }
+  const args = [entry, "bot", "whoami", "--managed", "--mcp-url", `https://${host}${botPath}`];
+  for (const [variables, expected] of [
+    [{ HTTPS_PROXY: proxyUrl }, host],
+    [{ https_proxy: proxyUrl, NO_PROXY: host }, "direct"],
+    [{}, "direct"],
+  ]) {
+    connections.length = 0;
+    await assert.rejects(exec(process.execPath, args, { env: { ...env, ...variables }, timeout: 5000 }), {
+      code: 1,
+      stderr: "Error: fetch failed\n",
+    });
+    assert.deepEqual(connections, [expected]);
+  }
+});
 
 test("Bot version flags bypass registry checks even if the update policy is outdated", async (t) => {
   const home = await createCliHome(t, 0);
